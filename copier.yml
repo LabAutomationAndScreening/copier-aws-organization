@@ -36,8 +36,9 @@ is_open_source:
 ssh_port_number:
     type: int
     help: What port should the devcontainer bind SSH to?
-    # Pick a random port, but ensure it's not in the excluded port range on Windows (powershell: `netsh int ipv4 show excludedportrange protocol=tcp`)
-    default: "{{ ( (range(49152, 49752)   | list) + (range(49852, 50000)   | list) + (range(50060, 50160)   | list) + (range(50160, 50260)   | list) + (range(50260, 50360)   | list) + (range(50914, 51014)   | list) + (range(51114, 51214)   | list) + (range(51214, 51314)   | list) + (range(51314, 51414)   | list) + (range(51623, 51723)   | list) + (range(51723, 51823)   | list) + (range(65269, 65369)   | list) + (range(65369, 65469)   | list) ) | random }}"
+    # 10000-29999 sits below every OS's ephemeral range (Linux 32768+, Windows/macOS 49152+). Windows Hyper-V/winnat reserves port blocks only inside its ephemeral range, re-picked each boot, so a fixed carve-out of the reserved blocks doesn't work
+    # Gaps skip common local dev services: 11211 memcached, 15672 RabbitMQ management UI, 27017-27019 MongoDB
+    default: "{{ ((range(10000, 11211) | list) + (range(11212, 15672) | list) + (range(15673, 27017) | list) + (range(27020, 30000) | list)) | random }}"
 
 pull_from_ecr:
     type: bool
@@ -50,6 +51,10 @@ use_windows_in_ci:
     default: no
 
 
+measure_python_subprocess_coverage:
+    type: bool
+    help: Should coverage also measure the Python processes the tests start (coverage's patch = subprocess)? Only worth it when tests run this repo's own code as a subprocess.
+    default: no
 
 python_version:
     type: str
@@ -166,29 +171,38 @@ _tasks:
             --hook-id-regex '^\s*-\s+id:\s+merge-claude-settings\s*$' \
             --target-file .pre-commit-config.yaml
     when: "{{ not install_claude_cli }}"
+  - command: |
+        python3 '{{ _copier_conf.src_path }}/src/copier_tasks/remove_precommit_hooks.py' \
+            --hook-id-regex '^\s*-\s+id:\s+(helmlint|helm-unittest)\s*$' \
+            --target-file .pre-commit-config.yaml
+  # the taskfile scripts are copier-base-template's own; only it tests them, so only it measures their coverage
+  - command: |
+        python3 '{{ _copier_conf.src_path }}/src/copier_tasks/remove_matching_lines.py' \
+            --line-regex '^\s+--cov=\.config/taskfiles/scripts\s*$' \
+            --target-file pytest.ini
+  # for the same reason, only copier-base-template type-checks them (project-includes) and resolves imports of them (search-path).
+  # --missing-file-ok because a child template may exclude .config/pyrefly.toml or move it
+  - command: |
+        python3 '{{ _copier_conf.src_path }}/src/copier_tasks/remove_matching_lines.py' \
+            --line-regex '^\s+"\.\./\.config/taskfiles/scripts",?\s*(#.*)?$' \
+            --target-file .config/pyrefly.toml \
+            --missing-file-ok
+  # patch = subprocess measures every Python process the tests start, which only a repo testing its own code through
+  # subprocesses wants. Runs before any task of a child template that moves .config/.coveragerc (one moves it to backend/);
+  # --missing-file-ok because on a later update a file moved that way, or one a child template excludes, isn't there.
+  - command: |
+        python3 '{{ _copier_conf.src_path }}/src/copier_tasks/remove_matching_lines.py' \
+            --line-regex '^patch = subprocess\s*$' \
+            --target-file .config/.coveragerc \
+            --missing-file-ok
+    when: "{{ not measure_python_subprocess_coverage }}"
   # Copier does not preserve executable permissions when instantiating the template, so we set them explicitly here.
   # git update-index is also needed because with core.fileMode=false (common on WSL2) git ignores the on-disk exec bit,
   # so a plain `git add` would not capture it. It is guarded on the file being tracked, since on an initial `copier copy`
   # into a fresh repo the file is not in the index yet (the chmod alone covers that case).
   - command: |
-        if [ -f scripts/delete_false_positive_rej.py ]; then
-            chmod +x scripts/delete_false_positive_rej.py
-            if git ls-files --error-unmatch scripts/delete_false_positive_rej.py > /dev/null 2>&1; then
-                git update-index --chmod=+x scripts/delete_false_positive_rej.py
-            fi
-        fi
-  - command: |
-        for script in .claude/skills/address-pr-comments/check-footer.py .claude/skills/address-pr-comments/commit-link.py .claude/skills/address-pr-comments/fetch-pr-comments.py .claude/skills/address-pr-comments/post-reply.py .claude/skills/address-pr-comments/post-review-comment.py .claude/skills/address-pr-comments/verify-env.py; do
-            if [ -f "$script" ]; then
-                chmod +x "$script"
-                if git ls-files --error-unmatch "$script" > /dev/null 2>&1; then
-                    git update-index --chmod=+x "$script"
-                fi
-            fi
-        done
-  - command: |
-        for script in .claude/skills/fix-mutants/check-results.py .claude/skills/fix-mutants/group-by-line.py .claude/skills/fix-mutants/list-survived.py .claude/skills/fix-mutants/run-mutmut.py .claude/skills/fix-mutants/show-mutant.py .claude/skills/fix-mutants/verify-mutant.py; do
-            if [ -f "$script" ]; then
+        for script in .claude/helpers/*.py .claude/skills/*/*.py; do
+            if [ -f "$script" ] && head -n 1 "$script" | grep -q '^#!'; then
                 chmod +x "$script"
                 if git ls-files --error-unmatch "$script" > /dev/null 2>&1; then
                     git update-index --chmod=+x "$script"
