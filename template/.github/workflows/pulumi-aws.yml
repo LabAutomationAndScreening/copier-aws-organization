@@ -132,7 +132,7 @@ jobs:
           skip-installing-pulumi-cli: true # at the moment, we're more specifically installing the Pulumi CLI just in the target directory inside the pulumi_ephemeral_deploy action
 
       - name: Download Artifact
-        uses: actions/download-artifact@v8.0.1
+        uses: actions/download-artifact@v8.0.2
         if: ${{ inputs.DOWNLOAD_ARTIFACT_NAME != '' }}
         with:
           name: ${{ inputs.DOWNLOAD_ARTIFACT_NAME }}
@@ -155,7 +155,7 @@ jobs:
           deploy-script-name: ${{ inputs.DEPLOY_SCRIPT_NAME }}
           aws-region: ${{ inputs.AWS_REGION }}
           aws-account-id: ${{ inputs.AWS_ACCOUNT_ID }}
-          cli-action: "--destroy"
+          cli-action: "--destroy --ignore-missing-stack"
 
       - name: Preview
         uses: ./.github/actions/pulumi_ephemeral_deploy

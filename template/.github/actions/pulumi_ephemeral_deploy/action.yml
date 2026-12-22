@@ -80,7 +80,7 @@ runs:
       shell: bash
 
     - name: AWS OIDC
-      uses: aws-actions/configure-aws-credentials@v6.3.0
+      uses: aws-actions/configure-aws-credentials@v6.3.3
       with:
         role-to-assume: arn:aws:iam::${{ inputs.aws-account-id }}:role/${{ inputs.aws-role-name }}
         aws-region: ${{ inputs.aws-region }}
